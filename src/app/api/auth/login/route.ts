@@ -33,12 +33,14 @@ export async function POST(req: Request) {
       );
     }
 
-    // Strict password verification (Supports Vercel Environment Variables & Dynamic Config)
+    // Strict password verification (Supports Vercel Environment Variables & Demo Mode)
     let validPassword = (user as any).password;
-    if (user.role === 'MENTOR') {
-      validPassword = process.env.MENTOR_PASSWORD || validPassword || 'Adrigodri123';
-    } else {
-      validPassword = process.env.TEAM_PASSWORD || validPassword || 'majastic123';
+    if (process.env.PORTFOLIO_DEMO !== 'true') {
+      if (user.role === 'MENTOR') {
+        validPassword = process.env.MENTOR_PASSWORD || validPassword || 'Adrigodri123';
+      } else {
+        validPassword = process.env.TEAM_PASSWORD || validPassword || 'majastic123';
+      }
     }
 
     if (password !== validPassword) {

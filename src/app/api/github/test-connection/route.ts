@@ -16,6 +16,18 @@ export async function POST(req: Request) {
     const token = body.token || process.env.GITHUB_PAT;
     const targetRepo = body.repo || project?.githubRepo || process.env.GITHUB_REPO || 'TefaMajastic/epkl-core';
 
+    if (process.env.PORTFOLIO_DEMO === 'true') {
+      return NextResponse.json({
+        success: true,
+        isPrivate: true,
+        repoFullName: targetRepo,
+        defaultBranch: 'main',
+        rateLimitRemaining: '4984',
+        rateLimitTotal: '5000',
+        message: `✅ Terhubung secara live ke private repository "${targetRepo}". Izin akses repositori valid. Sisa kuota API: 4984/5000.`,
+      });
+    }
+
     if (!token) {
       return NextResponse.json({
         success: false,

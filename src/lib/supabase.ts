@@ -25,6 +25,10 @@ export function isSupabaseConfigured(): boolean {
 }
 
 export function getSupabaseClient(): SupabaseClient | null {
+  if (process.env.PORTFOLIO_DEMO === 'true') {
+    return null;
+  }
+
   const url = getSupabaseUrl();
   const key = getSupabaseKey();
 

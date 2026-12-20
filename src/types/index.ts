@@ -17,7 +17,31 @@ export interface Project {
   description: string;
   githubRepo: string; // e.g. "majastic/sistem-sekolah"
   protectedFiles: string[];
+  obsidianGithubRepo?: string | null;
+  obsidianBranch?: string;
+  obsidianRootPath?: string;
   createdAt: string;
+}
+
+export interface VaultFile {
+  path: string;
+  relative: string;
+  folder: string;
+  filename: string;
+  title: string;
+}
+
+export interface VaultIndexResult {
+  source: 'demo' | 'github' | 'fallback';
+  repo: string;
+  branch: string;
+  error: string | null;
+  files: VaultFile[];
+}
+
+export interface ParsedObsidianNote {
+  frontmatter: Record<string, string>;
+  html: string;
 }
 
 export type SdlcType = 'AGILE_SPRINT' | 'WATERFALL_PHASE';

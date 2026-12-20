@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS projects (
     description TEXT,
     github_repo TEXT NOT NULL,
     protected_files JSONB DEFAULT '["app/Http/Middleware/HandleInertiaRequests.php", "vite.config.js", "vite.config.ts", "composer.json", "package.json", "docker-compose.yml", "compose.yaml", ".env.example", "bootstrap/app.php"]'::jsonb,
+    obsidian_github_repo TEXT,
+    obsidian_branch TEXT DEFAULT 'main',
+    obsidian_root_path TEXT DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -86,6 +89,11 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role
 -- Pastikan use_case_id bersifat opsional (nullable) agar tugas umum / non-use-case dapat dibuat
 ALTER TABLE tasks ALTER COLUMN use_case_id DROP NOT NULL;
 
+-- Pastikan kolom konfigurasi Obsidian Vault Reader tersedia pada database eksisting
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS obsidian_github_repo TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS obsidian_branch TEXT DEFAULT 'main';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS obsidian_root_path TEXT DEFAULT '';
+
 -- ========================================================
 -- DATA SEED: USERS (Tim Majastic TEFA)
 -- ========================================================
@@ -110,20 +118,24 @@ DELETE FROM users WHERE id = 'user-biz-1';
 -- ========================================================
 -- DATA SEED: PROJECT
 -- ========================================================
-INSERT INTO projects (id, name, slug, description, github_repo, protected_files)
+INSERT INTO projects (id, name, slug, description, github_repo, protected_files, obsidian_github_repo, obsidian_branch, obsidian_root_path)
 VALUES (
     'proj-1',
     'Majastic E-PKL (Laravel 11 + Inertia.js + Vue 3)',
     'majastic-e-pkl',
     'Sistem Informasi Manajemen Praktik Kerja Lapangan (PKL) SMK berbasis Laravel 11, Inertia.js, dan Vue 3',
     'TefaMajastic/epkl-core',
-    '["app/Http/Middleware/HandleInertiaRequests.php", "vite.config.js", "vite.config.ts", "composer.json", "package.json", "docker-compose.yml", "compose.yaml", ".env.example", "bootstrap/app.php"]'::jsonb
+    '["app/Http/Middleware/HandleInertiaRequests.php", "vite.config.js", "vite.config.ts", "composer.json", "package.json", "docker-compose.yml", "compose.yaml", ".env.example", "bootstrap/app.php"]'::jsonb,
+    'TefaMajastic/e-pklKL',
+    'main',
+    ''
 )
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name,
     description = EXCLUDED.description,
     github_repo = EXCLUDED.github_repo,
-    protected_files = EXCLUDED.protected_files;
+    protected_files = EXCLUDED.protected_files,
+    obsidian_github_repo = COALESCE(projects.obsidian_github_repo, EXCLUDED.obsidian_github_repo);
 
 -- ========================================================
 -- DATA SEED: MILESTONES (Sprints)

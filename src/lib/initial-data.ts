@@ -76,6 +76,9 @@ export const INITIAL_PROJECTS: Project[] = [
       '.env.example',
       'bootstrap/app.php'
     ],
+    obsidianGithubRepo: process.env.OBSIDIAN_VAULT_REPO || 'TefaMajastic/e-pklKL',
+    obsidianBranch: process.env.OBSIDIAN_VAULT_BRANCH || 'main',
+    obsidianRootPath: process.env.OBSIDIAN_VAULT_PATH || '',
     createdAt: '2026-11-20T00:00:00.000Z',
   },
 ];

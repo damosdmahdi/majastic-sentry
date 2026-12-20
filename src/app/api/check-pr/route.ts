@@ -45,11 +45,26 @@ export async function POST(req: Request) {
 
     const effectiveRepo = targetRepo || defaultRepo;
 
-    const result = await inspectPullRequest({
-      repo: effectiveRepo,
-      prNumber: targetPrNumber,
-      protectedFiles,
-    });
+    const result =
+      process.env.PORTFOLIO_DEMO === 'true'
+        ? targetPrNumber === 42
+          ? {
+              status: 'WARNING' as const,
+              violatedFiles: ['app/Http/Middleware/HandleInertiaRequests.php', 'docker-compose.yml'],
+              checkedAt: new Date().toISOString(),
+              message: `⚠️ AI-Diff Alert: File arsitektur terproteksi (app/Http/Middleware/HandleInertiaRequests.php, docker-compose.yml) dimodifikasi pada PR #${targetPrNumber}. Pastikan perubahan ini disengaja dan bukan hasil halusinasi AI!`,
+            }
+          : {
+              status: 'PASSED' as const,
+              violatedFiles: [],
+              checkedAt: new Date().toISOString(),
+              message: `✅ PR #${targetPrNumber} lolos verifikasi integritas (5 file diubah, tidak ada file arsitektur yang dilanggar).`,
+            }
+        : await inspectPullRequest({
+            repo: effectiveRepo,
+            prNumber: targetPrNumber,
+            protectedFiles,
+          });
 
     let updatedTask = null;
 

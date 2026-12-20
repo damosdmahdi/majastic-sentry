@@ -7,6 +7,13 @@ import {
   INITIAL_TASKS,
   INITIAL_USERS,
 } from './initial-data';
+import {
+  DEMO_PROJECTS,
+  DEMO_MILESTONES,
+  DEMO_USE_CASES,
+  DEMO_TASKS,
+  DEMO_USERS,
+} from './demo-data';
 import { getSupabaseClient } from './supabase';
 
 const DEFAULT_PROTECTED_FILES = [
@@ -96,13 +103,22 @@ declare global {
 
 function getLocalStore(): GlobalStore {
   if (!global.__majasticStore) {
-    global.__majasticStore = {
-      projects: [...INITIAL_PROJECTS],
-      milestones: [...INITIAL_MILESTONES],
-      useCases: [...INITIAL_USE_CASES],
-      tasks: [...INITIAL_TASKS],
-      users: [...INITIAL_USERS],
-    };
+    const isDemo = process.env.PORTFOLIO_DEMO === 'true';
+    global.__majasticStore = isDemo
+      ? {
+          projects: [...DEMO_PROJECTS],
+          milestones: [...DEMO_MILESTONES],
+          useCases: [...DEMO_USE_CASES],
+          tasks: [...DEMO_TASKS],
+          users: [...DEMO_USERS],
+        }
+      : {
+          projects: [...INITIAL_PROJECTS],
+          milestones: [...INITIAL_MILESTONES],
+          useCases: [...INITIAL_USE_CASES],
+          tasks: [...INITIAL_TASKS],
+          users: [...INITIAL_USERS],
+        };
   }
   return global.__majasticStore;
 }
@@ -166,6 +182,9 @@ export const db = {
             description: p.description,
             githubRepo: normalizedRepo,
             protectedFiles: p.protected_files || [],
+            obsidianGithubRepo: p.obsidian_github_repo || process.env.OBSIDIAN_VAULT_REPO || 'TefaMajastic/e-pklKL',
+            obsidianBranch: p.obsidian_branch || process.env.OBSIDIAN_VAULT_BRANCH || 'main',
+            obsidianRootPath: p.obsidian_root_path ?? process.env.OBSIDIAN_VAULT_PATH ?? '',
             createdAt: p.created_at,
           };
         });
@@ -540,6 +559,44 @@ export const db = {
     const proj = store.projects.find((p) => p.id === projectId);
     if (proj) {
       proj.protectedFiles = files;
+    }
+    return proj;
+  },
+
+  // ==========================================
+  // UPDATE OBSIDIAN VAULT CONFIG
+  // ==========================================
+  async updateProjectObsidianConfig(
+    projectId: string,
+    config: {
+      obsidianGithubRepo: string;
+      obsidianBranch: string;
+      obsidianRootPath: string;
+    }
+  ) {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      const { error } = await supabase
+        .from('projects')
+        .update({
+          obsidian_github_repo: config.obsidianGithubRepo,
+          obsidian_branch: config.obsidianBranch,
+          obsidian_root_path: config.obsidianRootPath,
+        })
+        .eq('id', projectId);
+
+      if (error) {
+        console.error('Supabase updateProjectObsidianConfig error:', error);
+        throw new Error(`Gagal menyimpan konfigurasi Vault Obsidian ke Supabase: ${error.message}`);
+      }
+    }
+
+    const store = getLocalStore();
+    const proj = store.projects.find((p) => p.id === projectId);
+    if (proj) {
+      proj.obsidianGithubRepo = config.obsidianGithubRepo;
+      proj.obsidianBranch = config.obsidianBranch;
+      proj.obsidianRootPath = config.obsidianRootPath;
     }
     return proj;
   },

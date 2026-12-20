@@ -24,6 +24,7 @@ import { TaskBoardView } from '@/components/views/TaskBoardView';
 import { UseCaseView } from '@/components/views/UseCaseView';
 import { GuardrailView } from '@/components/views/GuardrailView';
 import { ObsidianView } from '@/components/views/ObsidianView';
+import { ObsidianReaderView } from '@/components/views/ObsidianReaderView';
 import { AddUseCaseModal } from '@/components/Modals/AddUseCaseModal';
 import { AddTaskModal } from '@/components/Modals/AddTaskModal';
 import { CheckPrModal } from '@/components/Modals/CheckPrModal';
@@ -355,6 +356,39 @@ export default function HomePage() {
     }
   };
 
+  // Update Obsidian Vault Config (PM Only, Persisted to Supabase)
+  const handleSaveObsidianConfig = async (config: {
+    obsidianGithubRepo: string;
+    obsidianBranch: string;
+    obsidianRootPath: string;
+  }) => {
+    const res = await fetch('/api/projects', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: activeProject.id,
+        ...config,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Gagal menyimpan konfigurasi Vault Obsidian');
+    }
+
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === activeProject.id
+          ? {
+              ...p,
+              obsidianGithubRepo: data.obsidianConfig?.obsidianGithubRepo ?? config.obsidianGithubRepo,
+              obsidianBranch: data.obsidianConfig?.obsidianBranch ?? config.obsidianBranch,
+              obsidianRootPath: data.obsidianConfig?.obsidianRootPath ?? config.obsidianRootPath,
+            }
+          : p
+      )
+    );
+  };
+
   // PR Checked Callback (Uses exact server-updated task so UI never desyncs from DB)
   const handlePrChecked = (taskId: string, updatedTask: Task | null) => {
     if (!updatedTask) return;
@@ -468,6 +502,14 @@ export default function HomePage() {
               setSelectedUseCaseIdForTask(ucId);
               setIsAddTaskModalOpen(true);
             }}
+          />
+        )}
+
+        {currentTab === 'vault' && (
+          <ObsidianReaderView
+            project={activeProject}
+            isMentor={currentUser.role === 'MENTOR'}
+            onSaveObsidianConfig={handleSaveObsidianConfig}
           />
         )}
 

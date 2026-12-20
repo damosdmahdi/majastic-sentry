@@ -8,6 +8,7 @@ import {
   Target, 
   ShieldAlert, 
   FileText, 
+  BookOpen,
   RotateCw, 
   Menu, 
   X,
@@ -15,7 +16,7 @@ import {
   ChevronDown
 } from 'lucide-react';
 
-export type NavTab = 'board' | 'usecases' | 'guardrail' | 'obsidian';
+export type NavTab = 'board' | 'usecases' | 'vault' | 'guardrail' | 'obsidian';
 
 interface HeaderProps {
   currentTab: NavTab;
@@ -115,6 +116,18 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Target className="w-3.5 h-3.5 shrink-0" />
               <span>Use Case & Bisnis</span>
+            </button>
+
+            <button
+              onClick={() => handleTabClick('vault')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                currentTab === 'vault'
+                  ? 'bg-white text-purple-700 shadow-sm'
+                  : 'text-slate-500 hover:text-purple-700'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>Vault Obsidian</span>
             </button>
 
             <button
@@ -234,6 +247,18 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           <button
+            onClick={() => handleTabClick('vault')}
+            className={`flex items-center gap-1 px-3 py-1.5 rounded-lg font-semibold shrink-0 transition-all ${
+              currentTab === 'vault'
+                ? 'bg-purple-600 text-white shadow-xs'
+                : 'bg-slate-100 text-purple-700'
+            }`}
+          >
+            <BookOpen className="w-3 h-3" />
+            <span>Vault .md</span>
+          </button>
+
+          <button
             onClick={() => handleTabClick('guardrail')}
             className={`flex items-center gap-1 px-3 py-1.5 rounded-lg font-semibold shrink-0 transition-all ${
               currentTab === 'guardrail'
@@ -287,6 +312,16 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Target className="w-4 h-4 text-slate-500" />
               <span>Penyelarasan Use Case & Figma</span>
+            </button>
+
+            <button
+              onClick={() => handleTabClick('vault')}
+              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-left ${
+                currentTab === 'vault' ? 'bg-purple-50 text-purple-900' : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpen className="w-4 h-4 text-purple-600" />
+              <span>Vault Obsidian (Baca .md)</span>
             </button>
 
             <button
