@@ -1,4 +1,4 @@
-import { ParsedObsidianNote, VaultFile, VaultIndexResult } from '@/types';
+import type { ParsedObsidianNote, VaultFile, VaultIndexResult } from '@/types';
 
 export const DEMO_VAULT_REPO = 'majastic/obsidian-vault-k11';
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -174,9 +174,11 @@ tags: auto-guardrail, github-pr, ai-safety
 > Tim boleh memakai asisten AI untuk mempercepat coding, namun bertanggung jawab penuh memahami setiap baris kode yang disetor ke PR.
 
 ## Kebijakan Pemeriksaan Guardrail
-- **Status \`FAILED\` (Diblokir)**: PR menyentuh \`.env\`, \`.env.*\` (kecuali \`.env.example\`), \`vendor/\`, atau \`node_modules/\`. Wajib dibersihkan sebelum bisa masuk kolom \`REVIEW\`.
-- **Status \`WARNING\` (\`AI-Diff Alert\`)**: PR memodifikasi file fondasi arsitektur seperti \`HandleInertiaRequests.php\`, \`bootstrap/app.php\`, \`composer.json\`, \`package.json\`, \`vite.config.js\`, \`docker-compose.yml\`, atau \`.env.example\`.
-- **Status \`PASSED\`**: PR bersih, hanya mengubah file fitur dalam cakupan tugas.`,
+| Status | Pemicu di Pull Request | Dampak pada Papan Tugas |
+| :--- | :--- | :--- |
+| **FAILED** | Menyentuh \`.env\`, \`.env.*\`, \`vendor/\`, \`node_modules/\` | Diblokir masuk kolom \`REVIEW\` |
+| **WARNING** | Mengubah \`HandleInertiaRequests.php\`, \`docker-compose.yml\`, \`package.json\` | Muncul badge **AI-Diff Alert** |
+| **PASSED** | Hanya mengubah file fitur dalam cakupan tugas | Lolos ke kolom \`REVIEW\` |`,
 
   '03_Estafet-Progres/01-Template-Log-Estafet-Bulanan.md': `---
 type: template
@@ -365,71 +367,238 @@ export async function getNoteContent(
   }
 }
 
+function resolveWikiTarget(rawInner: string, wikiLookup: Map<string, string>) {
+  const [rawTarget, rawAlias] = rawInner.split('|', 2);
+  const fullTarget = rawTarget.trim();
+  const [pagePart, anchorPart] = fullTarget.split('#', 2);
+  const cleanPage = pagePart.trim();
+  const label = (rawAlias ?? (anchorPart ? `${cleanPage || 'Bagian'} › ${anchorPart}` : fullTarget)).trim();
+
+  const lookupKey = cleanPage.replace(/\.md$/i, '').toLowerCase();
+  const matchedPath = cleanPage ? wikiLookup.get(lookupKey) : undefined;
+
+  return { matchedPath, label };
+}
+
 function renderInline(text: string, wikiLookup: Map<string, string>): string {
-  let escaped = escapeHtml(text);
+  // Strip Obsidian inline comments %%...%%
+  const withoutComments = text.replace(/%%[\s\S]*?%%/g, '');
 
-  // Obsidian [[Target|Alias]] or [[Target]]
-  escaped = escaped.replace(/\[\[([^\]]+)\]\]/g, (_match, inner: string) => {
-    const decoded = inner
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'");
-    const [rawTarget, rawAlias] = decoded.split('|', 2);
-    const target = rawTarget.trim();
-    const label = (rawAlias ?? target).trim();
-
-    const lookupKey = target.replace(/\.md$/i, '').toLowerCase();
-    const matchedPath = wikiLookup.get(lookupKey);
-
-    if (matchedPath) {
-      return `<button type="button" data-wikilink="${escapeHtml(matchedPath)}" class="inline-flex items-center gap-1 font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-1.5 py-0.5 rounded text-xs transition-colors cursor-pointer">[[${escapeHtml(label)}]]</button>`;
-    }
-
-    return `<span class="text-purple-600 font-medium text-xs bg-purple-50/50 px-1 rounded">[[${escapeHtml(label)}]]</span>`;
+  // 1. Protect inline code spans (`...` or ``...``) BEFORE escaping/markdown transforms
+  const codeTokens: string[] = [];
+  const withCodeTokens = withoutComments.replace(/(``[^`]+``|`[^`\n]+`)/g, (match) => {
+    const inner = match.startsWith('``') ? match.slice(2, -2).trim() : match.slice(1, -1);
+    const token = `\u0000CODE${codeTokens.length}\u0000`;
+    codeTokens.push(
+      `<code class="font-mono text-[11px] bg-slate-100 text-slate-800 border border-slate-200 px-1.5 py-0.5 rounded">${escapeHtml(inner)}</code>`
+    );
+    return token;
   });
 
-  // Markdown links [Label](https://...)
-  escaped = escaped.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-sky-600 hover:underline font-medium">$1 ↗</a>'
-  );
+  // 2. Protect [[Wikilinks]] & ![[Embeds]] before HTML escaping so & or quotes inside don't break
+  const linkTokens: string[] = [];
+  let tokenized = withCodeTokens.replace(/(!?)\[\[([^\]]+)\]\]/g, (_match, isEmbed: string, inner: string) => {
+    const { matchedPath, label } = resolveWikiTarget(inner, wikiLookup);
+    const token = `\u0000LINK${linkTokens.length}\u0000`;
 
-  // Inline code `...`
-  escaped = escaped.replace(
-    /`([^`]+)`/g,
-    '<code class="font-mono text-xs bg-slate-100 text-slate-800 border border-slate-200 px-1.5 py-0.5 rounded">$1</code>'
-  );
+    if (matchedPath) {
+      linkTokens.push(
+        `<button type="button" data-wikilink="${escapeHtml(matchedPath)}" class="inline-flex items-center gap-1 font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-1.5 py-0.5 rounded text-xs transition-colors cursor-pointer">${isEmbed ? '📎 ' : ''}[[${escapeHtml(label)}]]</button>`
+      );
+    } else {
+      linkTokens.push(
+        `<span class="text-purple-600 font-medium text-xs bg-purple-50/50 px-1 rounded">${isEmbed ? '📎 ' : ''}[[${escapeHtml(label)}]]</span>`
+      );
+    }
+    return token;
+  });
 
-  // Bold **...**
-  escaped = escaped.replace(
-    /\*\*([^*]+)\*\*/g,
-    '<strong class="font-semibold text-slate-900">$1</strong>'
-  );
+  // 3. Protect Markdown links [Label](url) and images ![Alt](url)
+  tokenized = tokenized.replace(/(!?)\[([^\]]+)\]\(([^)\s]+(?:\([^)]*\)[^)\s]*)*)\)/g, (_m, isImg: string, rawLabel: string, rawUrl: string) => {
+    const url = rawUrl.trim();
+    const token = `\u0000LINK${linkTokens.length}\u0000`;
 
-  // Italic *...*
-  escaped = escaped.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    if (isImg && /^https?:\/\//i.test(url)) {
+      linkTokens.push(
+        `<img src="${escapeHtml(url)}" alt="${escapeHtml(rawLabel)}" class="max-w-full rounded-xl border border-slate-200 my-2" loading="lazy" />`
+      );
+      return token;
+    }
+
+    if (/^https?:\/\//i.test(url)) {
+      linkTokens.push(
+        `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="text-sky-600 hover:underline font-medium">${escapeHtml(rawLabel)} ↗</a>`
+      );
+      return token;
+    }
+
+    // Relative .md link in vault
+    const cleanRel = decodeURIComponent(url.split('#')[0]).replace(/^\.\//, '').replace(/\.md$/i, '').toLowerCase();
+    const matched = wikiLookup.get(cleanRel) || wikiLookup.get(cleanRel.split('/').pop() || '');
+    if (matched) {
+      linkTokens.push(
+        `<button type="button" data-wikilink="${escapeHtml(matched)}" class="text-purple-700 hover:underline font-medium cursor-pointer">${escapeHtml(rawLabel)}</button>`
+      );
+      return token;
+    }
+
+    linkTokens.push(escapeHtml(`[${rawLabel}](${url})`));
+    return token;
+  });
+
+  // 4. Escape remaining HTML safely (handling escaped pipes \| as literal |)
+  let escaped = escapeHtml(tokenized.replace(/\\\|/g, '|'));
+
+  // 5. Inline typography transforms
+  // Strikethrough ~~...~~
+  escaped = escaped.replace(/~~([^~]+)~~/g, '<del class="text-slate-400 line-through">$1</del>');
+
+  // Obsidian Highlight ==...==
+  escaped = escaped.replace(/==([^=]+)==/g, '<mark class="bg-amber-100 text-amber-950 px-1 rounded">$1</mark>');
+
+  // Bold **...** and __...__
+  escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold text-slate-900">$1</strong>');
+  escaped = escaped.replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/g, '$1<strong class="font-semibold text-slate-900">$2</strong>');
+
+  // Italic *...* and _..._ (avoid breaking snake_case like id_indikator)
+  escaped = escaped.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+  escaped = escaped.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, '$1<em>$2</em>');
+
+  // 6. Restore protected tokens
+  escaped = escaped.replace(/\u0000LINK(\d+)\u0000/g, (_m, idx) => linkTokens[Number(idx)] ?? '');
+  escaped = escaped.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codeTokens[Number(idx)] ?? '');
 
   return escaped;
 }
 
-export function parseObsidianNote(markdown: string, allFiles: VaultFile[]): ParsedObsidianNote {
-  const frontmatter: Record<string, string> = {};
-  let body = markdown;
+function splitTableRow(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) {
+    trimmed = trimmed.slice(1);
+  }
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) {
+    trimmed = trimmed.slice(0, -1);
+  }
 
-  // Extract YAML frontmatter --- ... ---
-  const fmMatch = markdown.match(/^\s*---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
-  if (fmMatch) {
-    const yamlLines = fmMatch[1].split(/\r?\n/);
-    for (const line of yamlLines) {
-      const kv = line.trim().match(/^([a-zA-Z0-9_-]+)\s*:\s*(.+)$/);
-      if (kv) {
-        frontmatter[kv[1]] = kv[2].replace(/^[\s"'[]+|[\s"'\]]+$/g, '');
+  const cells: string[] = [];
+  let current = '';
+  let inBacktick = false;
+  let wikiDepth = 0;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    const next = trimmed[i + 1];
+
+    if (ch === '\\' && next === '|') {
+      current += '\\|';
+      i++;
+      continue;
+    }
+
+    if (ch === '`') {
+      inBacktick = !inBacktick;
+      current += ch;
+      continue;
+    }
+
+    if (!inBacktick) {
+      if (ch === '[' && next === '[') {
+        wikiDepth++;
+        current += '[[';
+        i++;
+        continue;
+      }
+      if (ch === ']' && next === ']' && wikiDepth > 0) {
+        wikiDepth--;
+        current += ']]';
+        i++;
+        continue;
+      }
+      if (ch === '|' && wikiDepth === 0) {
+        cells.push(current.trim());
+        current = '';
+        continue;
       }
     }
-    body = fmMatch[2];
+
+    current += ch;
   }
+
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableAlignments(line: string): Array<'left' | 'center' | 'right'> | null {
+  if (!line.includes('|')) return null;
+  const cells = splitTableRow(line);
+  if (cells.length === 0) return null;
+
+  const alignments: Array<'left' | 'center' | 'right'> = [];
+  for (const cell of cells) {
+    const clean = cell.trim();
+    if (!/^:?-{1,}:?$/.test(clean)) {
+      return null;
+    }
+    if (clean.startsWith(':') && clean.endsWith(':')) {
+      alignments.push('center');
+    } else if (clean.endsWith(':')) {
+      alignments.push('right');
+    } else {
+      alignments.push('left');
+    }
+  }
+  return alignments;
+}
+
+function parseYamlFrontmatter(markdown: string): { frontmatter: Record<string, string>; body: string } {
+  const frontmatter: Record<string, string> = {};
+  const fmMatch = markdown.match(/^\s*---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!fmMatch) {
+    return { frontmatter, body: markdown };
+  }
+
+  const yamlLines = fmMatch[1].split(/\r?\n/);
+  let currentArrayKey: string | null = null;
+  const arrayValues: Record<string, string[]> = {};
+
+  for (const rawLine of yamlLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    const listItemMatch = rawLine.match(/^\s+-\s+(.+)$/);
+    if (listItemMatch && currentArrayKey) {
+      if (!arrayValues[currentArrayKey]) arrayValues[currentArrayKey] = [];
+      arrayValues[currentArrayKey].push(listItemMatch[1].replace(/^[\s"']+|[\s"']+$/g, ''));
+      continue;
+    }
+
+    const kv = trimmed.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
+    if (kv) {
+      const key = kv[1];
+      const val = kv[2].trim();
+      if (val === '' || val === '[]') {
+        currentArrayKey = key;
+        if (!arrayValues[key]) arrayValues[key] = [];
+      } else {
+        currentArrayKey = null;
+        frontmatter[key] = val.replace(/^[\s"'[]+|[\s"'\]]+$/g, '');
+      }
+    }
+  }
+
+  for (const [k, vals] of Object.entries(arrayValues)) {
+    if (vals.length > 0 && !frontmatter[k]) {
+      frontmatter[k] = vals.join(', ');
+    }
+  }
+
+  return { frontmatter, body: fmMatch[2] };
+}
+
+export function parseObsidianNote(markdown: string, allFiles: VaultFile[]): ParsedObsidianNote {
+  // Strip multi-line Obsidian comments %%...%%
+  const strippedComments = markdown.replace(/%%[\s\S]*?%%/g, '');
+  const { frontmatter, body } = parseYamlFrontmatter(strippedComments);
 
   const wikiLookup = new Map<string, string>();
   for (const f of allFiles) {
@@ -444,77 +613,86 @@ export function parseObsidianNote(markdown: string, allFiles: VaultFile[]): Pars
   const htmlParts: string[] = [];
 
   let inCodeBlock = false;
+  let codeFenceMarker = '```';
   let codeLang = '';
   let codeLines: string[] = [];
-  let listMode: 'ul' | 'ol' | null = null;
+
+  const listStack: Array<{ type: 'ul' | 'ol'; indent: number }> = [];
+
   let inCallout = false;
   let calloutType = 'info';
   let calloutTitle = '';
   let calloutBody: string[] = [];
 
-  const flushList = () => {
-    if (listMode === 'ul') {
-      htmlParts.push('</ul>');
-    } else if (listMode === 'ol') {
-      htmlParts.push('</ol>');
+  const closeAllLists = (targetIndent = -1) => {
+    while (listStack.length > 0 && listStack[listStack.length - 1].indent > targetIndent) {
+      const popped = listStack.pop()!;
+      htmlParts.push(popped.type === 'ul' ? '</ul>' : '</ol>');
     }
-    listMode = null;
   };
 
   const flushCallout = () => {
     if (!inCallout) return;
     const lowerType = calloutType.toLowerCase();
     let colors = 'bg-sky-50 border-sky-300 text-sky-900';
-    if (lowerType === 'warning' || lowerType === 'caution') {
+    if (['warning', 'caution', 'attention'].includes(lowerType)) {
       colors = 'bg-amber-50 border-amber-300 text-amber-900';
-    } else if (lowerType === 'danger' || lowerType === 'error' || lowerType === 'bug') {
+    } else if (['danger', 'error', 'bug', 'fail', 'failure'].includes(lowerType)) {
       colors = 'bg-rose-50 border-rose-300 text-rose-900';
-    } else if (lowerType === 'tip' || lowerType === 'success' || lowerType === 'check') {
+    } else if (['tip', 'hint', 'success', 'check', 'done'].includes(lowerType)) {
       colors = 'bg-emerald-50 border-emerald-300 text-emerald-900';
+    } else if (['example', 'abstract', 'summary', 'tldr'].includes(lowerType)) {
+      colors = 'bg-purple-50 border-purple-300 text-purple-900';
+    } else if (['quote', 'cite'].includes(lowerType)) {
+      colors = 'bg-slate-50 border-slate-300 text-slate-800';
     }
 
     const innerHtml = calloutBody
-      .map((l) => renderInline(l, wikiLookup))
-      .join('<br>');
+      .map((l) => (l.trim() === '' ? '<div class="h-2"></div>' : `<div>${renderInline(l, wikiLookup)}</div>`))
+      .join('');
     const titleSafe = escapeHtml(calloutTitle || calloutType.toUpperCase());
 
     htmlParts.push(
-      `<div class="rounded-xl border ${colors} p-4 my-4"><div class="font-bold text-xs uppercase tracking-wider mb-1">${titleSafe}</div><div class="text-sm leading-relaxed">${innerHtml}</div></div>`
+      `<div class="rounded-xl border ${colors} p-4 my-4"><div class="font-bold text-xs uppercase tracking-wider mb-1.5">${titleSafe}</div><div class="text-sm leading-relaxed space-y-1">${innerHtml}</div></div>`
     );
     inCallout = false;
     calloutBody = [];
   };
 
-  for (const line of lines) {
-    // Fenced code blocks ```
-    const fenceMatch = line.match(/^```([a-zA-Z0-9_-]*)\s*$/);
-    if (fenceMatch) {
-      flushList();
-      flushCallout();
-      if (!inCodeBlock) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    // 1. Fenced code blocks (``` or ~~~)
+    if (!inCodeBlock) {
+      const fenceOpen = line.match(/^(`{3,}|~{3,})([a-zA-Z0-9_+-]*)\s*$/);
+      if (fenceOpen) {
+        closeAllLists();
+        flushCallout();
         inCodeBlock = true;
-        codeLang = fenceMatch[1] || 'text';
+        codeFenceMarker = fenceOpen[1];
+        codeLang = fenceOpen[2] || 'text';
         codeLines = [];
-      } else {
+        continue;
+      }
+    } else {
+      const fenceCloseRegex = new RegExp(`^${codeFenceMarker[0]}{${codeFenceMarker.length},}\\s*$`);
+      if (fenceCloseRegex.test(line)) {
         const codeEscaped = escapeHtml(codeLines.join('\n'));
         const langLabel = escapeHtml(codeLang);
         htmlParts.push(
           `<div class="my-4 rounded-xl overflow-hidden border border-slate-800 bg-slate-950"><div class="flex items-center justify-between px-3 py-1.5 bg-slate-900 text-[11px] font-mono text-slate-400 border-b border-slate-800"><span>${langLabel}</span></div><pre class="p-3.5 overflow-x-auto text-xs font-mono text-slate-100 leading-relaxed"><code>${codeEscaped}</code></pre></div>`
         );
         inCodeBlock = false;
+        continue;
       }
-      continue;
-    }
-
-    if (inCodeBlock) {
       codeLines.push(line);
       continue;
     }
 
-    // Obsidian Callouts > [!type] Title
-    const calloutMatch = line.match(/^>\s*\[!([a-zA-Z0-9_-]+)\]\s*(.*)$/);
+    // 2. Obsidian Callouts > [!type]+/- Title
+    const calloutMatch = line.match(/^>\s*\[!([a-zA-Z0-9_-]+)\][+-]?\s*(.*)$/);
     if (calloutMatch) {
-      flushList();
+      closeAllLists();
       flushCallout();
       inCallout = true;
       calloutType = calloutMatch[1];
@@ -524,7 +702,7 @@ export function parseObsidianNote(markdown: string, allFiles: VaultFile[]): Pars
 
     if (inCallout) {
       if (line.startsWith('>')) {
-        calloutBody.push(line.slice(1).trimStart());
+        calloutBody.push(line.replace(/^>\s?/, ''));
         continue;
       }
       flushCallout();
@@ -532,20 +710,71 @@ export function parseObsidianNote(markdown: string, allFiles: VaultFile[]): Pars
 
     const trimmed = line.trim();
     if (trimmed === '') {
-      flushList();
+      closeAllLists();
       continue;
     }
 
-    if (trimmed === '---' || trimmed === '***') {
-      flushList();
+    // 3. Markdown Tables (Header line with | + Delimiter line :--- | ---)
+    if (trimmed.includes('|') && i + 1 < lines.length) {
+      const alignments = parseTableAlignments(lines[i + 1]);
+      if (alignments) {
+        closeAllLists();
+        const headerCells = splitTableRow(line);
+        const colCount = Math.max(headerCells.length, alignments.length);
+        const bodyRows: string[][] = [];
+
+        let rowIdx = i + 2;
+        while (rowIdx < lines.length) {
+          const rowLine = lines[rowIdx].trim();
+          if (!rowLine || !rowLine.includes('|')) break;
+          // Stop if another delimiter or heading starts
+          if (/^#{1,6}\s+/.test(rowLine)) break;
+          bodyRows.push(splitTableRow(lines[rowIdx]));
+          rowIdx++;
+        }
+
+        const alignClass = (idx: number) => {
+          const align = alignments[idx] || 'left';
+          if (align === 'center') return 'text-center';
+          if (align === 'right') return 'text-right';
+          return 'text-left';
+        };
+
+        const thHtml = Array.from({ length: colCount }, (_, idx) => {
+          const content = renderInline(headerCells[idx] ?? '', wikiLookup);
+          return `<th scope="col" class="px-3.5 py-2.5 font-semibold text-slate-800 whitespace-nowrap ${alignClass(idx)}">${content}</th>`;
+        }).join('');
+
+        const tbodyHtml = bodyRows
+          .map((cells) => {
+            const tds = Array.from({ length: colCount }, (_, idx) => {
+              const content = renderInline(cells[idx] ?? '', wikiLookup);
+              return `<td class="px-3.5 py-2.5 text-slate-700 align-top ${alignClass(idx)}">${content}</td>`;
+            }).join('');
+            return `<tr class="hover:bg-slate-50/80 transition-colors">${tds}</tr>`;
+          })
+          .join('');
+
+        htmlParts.push(
+          `<div class="my-4 overflow-x-auto rounded-xl border border-slate-200 shadow-xs"><table class="min-w-full divide-y divide-slate-200 text-xs sm:text-sm"><thead class="bg-slate-50/90"><tr>${thHtml}</tr></thead><tbody class="bg-white divide-y divide-slate-100">${tbodyHtml}</tbody></table></div>`
+        );
+
+        i = rowIdx - 1;
+        continue;
+      }
+    }
+
+    // 4. Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      closeAllLists();
       htmlParts.push('<hr class="my-5 border-slate-200">');
       continue;
     }
 
-    // Headings
-    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    // 5. Headings (# .. ######)
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
-      flushList();
+      closeAllLists();
       const lvl = headingMatch[1].length;
       const cls =
         lvl === 1
@@ -554,57 +783,84 @@ export function parseObsidianNote(markdown: string, allFiles: VaultFile[]): Pars
           ? 'text-base font-bold text-slate-900 mt-6 mb-2'
           : lvl === 3
           ? 'text-sm font-bold text-slate-800 mt-4 mb-1.5'
-          : 'text-xs font-bold uppercase tracking-wider text-slate-600 mt-3 mb-1';
+          : lvl === 4
+          ? 'text-xs font-bold uppercase tracking-wider text-slate-700 mt-3.5 mb-1'
+          : 'text-xs font-semibold text-slate-600 mt-3 mb-1';
       htmlParts.push(`<h${lvl} class="${cls}">${renderInline(headingMatch[2], wikiLookup)}</h${lvl}>`);
       continue;
     }
 
-    // Unordered Lists (- / * / checkboxes)
-    const ulMatch = trimmed.match(/^[-*]\s+(\[[ xX]\]\s+)?(.+)$/);
+    // 6. Unordered / Task Lists (supports indentation + optional space after [ ])
+    const leadingWs = line.match(/^(\s*)/)?.[1].replace(/\t/g, '  ').length ?? 0;
+    const ulMatch = trimmed.match(/^[-*+]\s+(\[[ xX]\]\s*)?(.+)$/);
     if (ulMatch) {
-      if (listMode !== 'ul') {
-        flushList();
-        htmlParts.push('<ul class="list-disc pl-5 my-2.5 space-y-1.5 text-sm text-slate-700">');
-        listMode = 'ul';
+      while (listStack.length > 0 && listStack[listStack.length - 1].indent > leadingWs) {
+        const popped = listStack.pop()!;
+        htmlParts.push(popped.type === 'ul' ? '</ul>' : '</ol>');
       }
-      let checkboxHtml = '';
+      if (listStack.length > 0 && listStack[listStack.length - 1].indent === leadingWs && listStack[listStack.length - 1].type !== 'ul') {
+        const popped = listStack.pop()!;
+        htmlParts.push(popped.type === 'ul' ? '</ul>' : '</ol>');
+      }
+      if (listStack.length === 0 || listStack[listStack.length - 1].indent < leadingWs) {
+        const isNested = listStack.length > 0;
+        htmlParts.push(
+          `<ul class="list-disc pl-5 ${isNested ? 'my-1' : 'my-2.5'} space-y-1.5 text-sm text-slate-700">`
+        );
+        listStack.push({ type: 'ul', indent: leadingWs });
+      }
+
       if (ulMatch[1]) {
         const checked = ulMatch[1].toLowerCase().includes('x');
-        checkboxHtml = checked
-          ? '<span class="inline-block mr-1.5 text-emerald-600 font-bold">☑</span>'
-          : '<span class="inline-block mr-1.5 text-slate-400">☐</span>';
+        const box = checked
+          ? '<span class="inline-flex items-center justify-center w-4 h-4 rounded bg-emerald-100 text-emerald-700 border border-emerald-300 text-[11px] font-bold shrink-0 mt-0.5">✓</span>'
+          : '<span class="inline-flex items-center justify-center w-4 h-4 rounded bg-white text-transparent border border-slate-300 text-[11px] shrink-0 mt-0.5">&nbsp;</span>';
+        htmlParts.push(
+          `<li class="list-none -ml-4 flex items-start gap-2">${box}<span class="${checked ? 'line-through text-slate-400' : ''}">${renderInline(ulMatch[2], wikiLookup)}</span></li>`
+        );
+      } else {
+        htmlParts.push(`<li>${renderInline(ulMatch[2], wikiLookup)}</li>`);
       }
-      htmlParts.push(`<li>${checkboxHtml}${renderInline(ulMatch[2], wikiLookup)}</li>`);
       continue;
     }
 
-    // Ordered Lists (1. ...)
+    // 7. Ordered Lists (1. ...)
     const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
     if (olMatch) {
-      if (listMode !== 'ol') {
-        flushList();
-        htmlParts.push('<ol class="list-decimal pl-5 my-2.5 space-y-1.5 text-sm text-slate-700">');
-        listMode = 'ol';
+      while (listStack.length > 0 && listStack[listStack.length - 1].indent > leadingWs) {
+        const popped = listStack.pop()!;
+        htmlParts.push(popped.type === 'ul' ? '</ul>' : '</ol>');
+      }
+      if (listStack.length > 0 && listStack[listStack.length - 1].indent === leadingWs && listStack[listStack.length - 1].type !== 'ol') {
+        const popped = listStack.pop()!;
+        htmlParts.push(popped.type === 'ul' ? '</ul>' : '</ol>');
+      }
+      if (listStack.length === 0 || listStack[listStack.length - 1].indent < leadingWs) {
+        const isNested = listStack.length > 0;
+        htmlParts.push(
+          `<ol class="list-decimal pl-5 ${isNested ? 'my-1' : 'my-2.5'} space-y-1.5 text-sm text-slate-700">`
+        );
+        listStack.push({ type: 'ol', indent: leadingWs });
       }
       htmlParts.push(`<li>${renderInline(olMatch[1], wikiLookup)}</li>`);
       continue;
     }
 
-    // Plain blockquote
+    // 8. Plain blockquote
     if (trimmed.startsWith('>')) {
-      flushList();
-      const quoteContent = renderInline(trimmed.slice(1).trimStart(), wikiLookup);
+      closeAllLists();
+      const quoteContent = renderInline(trimmed.replace(/^>\s?/, ''), wikiLookup);
       htmlParts.push(
         `<blockquote class="border-l-4 border-slate-300 pl-3 py-1 my-3 text-sm text-slate-600 italic bg-slate-50 rounded-r-lg">${quoteContent}</blockquote>`
       );
       continue;
     }
 
-    flushList();
+    closeAllLists();
     htmlParts.push(`<p class="text-sm text-slate-700 leading-relaxed my-2.5">${renderInline(trimmed, wikiLookup)}</p>`);
   }
 
-  flushList();
+  closeAllLists();
   flushCallout();
 
   return {
